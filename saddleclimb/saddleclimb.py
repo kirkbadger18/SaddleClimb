@@ -9,6 +9,7 @@ from numpy.polynomial import Polynomial
 from scipy.optimize import brentq, minimize
 from ase.neighborlist import primitive_neighbor_list
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 class SaddleClimb:
@@ -384,10 +385,25 @@ class SaddleClimb:
         return traj, g_init, E_init
 
     def _get_energy(self, atoms):
-        """Energy of an end structure, one extra calculation."""
+        """
+        Energy of an end structure, one extra calculation.  It runs in a
+        temporary subdirectory of the calculator's directory, so it neither
+        reads nor overwrites the climb's files (e.g. WAVECAR).
+        """
         atoms = atoms.copy()
-        atoms.calc = self.calculator
-        return atoms.get_potential_energy()
+        atoms.calc = calc = self.calculator
+        directory = getattr(calc, 'directory', None)
+        if directory is None:
+            return atoms.get_potential_energy()
+        # Not the system /tmp, which compute nodes may not share.
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='endpoint_', dir=directory,
+                                ignore_cleanup_errors=True) as tmp:
+            calc.directory = Path(tmp)
+            try:
+                return atoms.get_potential_energy()
+            finally:
+                calc.directory = directory
 
     def _initialize_run_restart(self, idx: list):
         traj = Trajectory(self.trajfile, 'a')
