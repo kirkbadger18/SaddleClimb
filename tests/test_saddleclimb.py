@@ -612,3 +612,28 @@ def test_first_step_heads_for_the_middle_of_the_path(interp):
     assert_allclose(climber._get_maxstep(dx_1D),
                     min(climber.maxstep, climber._get_maxstep(chord)),
                     rtol=1e-10)
+
+
+def test_final_state_leaves_climb_directory_alone(tmp_path):
+    """The first step starts from the initial state's wavefunction file,
+    and the initial state from whatever was in the directory before."""
+    guesses = []
+
+    class FileEMT(EMT):
+        def calculate(self, atoms=None, *args, **kwargs):
+            wavecar = Path(self.directory) / 'WAVECAR'
+            guesses.append(wavecar.read_text() if wavecar.exists() else None)
+            wavecar.write_text(str(atoms.positions[-1]))
+            super().calculate(atoms, *args, **kwargs)
+
+    climber = generate_saddleclimb_object()
+    climber.calculator = FileEMT(directory=str(tmp_path))
+    climber.logfile = tmp_path / 'climb.log'
+    climber.trajfile = str(tmp_path / 'climb.traj')
+    (tmp_path / 'WAVECAR').write_text('relaxed')
+    climber.climb(maxsteps=1)
+
+    initial = str(climber.atoms_initial.positions[-1])
+    assert guesses == ['relaxed', None, initial]
+    assert climber.calculator.directory == str(tmp_path)
+    assert not list(tmp_path.glob('endpoint_*'))
